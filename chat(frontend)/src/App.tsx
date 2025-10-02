@@ -1,5 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { Send, ImageIcon } from "lucide-react";
+import {
+  Send,
+  X,
+  CheckCheck,
+  Search,
+  MoreVertical,
+  Paperclip,
+} from "lucide-react";
 import { io, Socket } from "socket.io-client";
 
 interface IUser {
@@ -40,18 +47,16 @@ export default function ChatApp() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  console.log(messages);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Socket.IO client instance state
   const [socket, setSocket] = useState<Socket | null>(null);
 
-  // Auto-scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Initialize socket connection once on component mount
   useEffect(() => {
     const newSocket = io(API_BASE_URL, { transports: ["websocket"] });
     setSocket(newSocket);
@@ -66,8 +71,6 @@ export default function ChatApp() {
     };
   }, []);
 
-  // Join chat room and listen for real-time messages on selectedChat change
-  // Replace the existing socket listener useEffect with this improved version
   useEffect(() => {
     if (socket && selectedChat) {
       console.log(`Joining chat room chat_${selectedChat.id}`);
@@ -76,22 +79,16 @@ export default function ChatApp() {
       const handleNewMessage = (message: IMessage) => {
         console.log("Received newMessage via socket:", message);
         setMessages((prev) => {
-          // More robust duplicate check - check by multiple criteria
           const isDuplicate = prev.some((m) => {
-            // Check by ID first (most reliable)
             if (m.id && message.id && m.id === message.id) {
               return true;
             }
-
-            // Fallback: check by content, sender, receiver, and timestamp
-            // This helps when IDs might not match exactly
             return (
               m.senderId === message.senderId &&
               m.receiverId === message.receiverId &&
               m.chatId === message.chatId &&
               m.content === message.content &&
               m.image === message.image &&
-              // Compare timestamps within a small window (1 second)
               Math.abs(
                 new Date(m.createdAt).getTime() -
                   new Date(message.createdAt).getTime()
@@ -187,7 +184,6 @@ export default function ChatApp() {
 
     setIsLoading(true);
     try {
-      // Check for existing chat
       let existingChat = chats.find(
         (chat) =>
           (chat.user1Id === currentUser.id &&
@@ -195,7 +191,6 @@ export default function ChatApp() {
           (chat.user2Id === currentUser.id && chat.user1Id === clickedUser.id)
       );
 
-      // Create new chat if doesn't exist
       if (!existingChat) {
         const res = await fetch(`${API_BASE_URL}/chats`, {
           method: "POST",
@@ -213,7 +208,6 @@ export default function ChatApp() {
         existingChat = newChat;
       }
 
-      // Set the selected chat and fetch messages
       setSelectedChat(existingChat);
       await fetchMessages(existingChat.id);
       resetMessageInput();
@@ -242,13 +236,11 @@ export default function ChatApp() {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
 
-      // Validate file type
       if (!file.type.startsWith("image/")) {
         alert("Please select a valid image file");
         return;
       }
 
-      // Validate file size (optional - e.g., 5MB limit)
       if (file.size > 5 * 1024 * 1024) {
         alert("Image size should be less than 5MB");
         return;
@@ -256,7 +248,6 @@ export default function ChatApp() {
 
       setImageFile(file);
 
-      // Create preview
       const reader = new FileReader();
       reader.onloadend = () => {
         setImagePreview(reader.result as string);
@@ -322,7 +313,6 @@ export default function ChatApp() {
 
       const message = await response.json();
 
-      // Emit the message over socket for real-time update
       if (socket) {
         socket.emit("sendMessage", {
           chatId: selectedChat.id,
@@ -330,14 +320,10 @@ export default function ChatApp() {
           receiverId,
           content: message.content,
           image: message.image,
-          createdAt: message.createdAt || new Date().toISOString(), // ✅ ADD THIS LINE
+          createdAt: message.createdAt || new Date().toISOString(),
         });
       }
 
-      // REMOVED: Don't update local messages here - let socket handle it
-      // setMessages((prev) => [...prev, message]);
-
-      // Update last message in chat list
       const lastMsgContent = newMessage.trim() || "📷 Image";
       setChats((prev) =>
         prev.map((chat) =>
@@ -363,42 +349,86 @@ export default function ChatApp() {
     return users.find((u) => u.id === otherUserId);
   };
 
+  const getInitials = (name: string) => {
+    return name.charAt(0).toUpperCase();
+  };
+
+  const getAvatarColor = (id: number) => {
+    const colors = [
+      "bg-gradient-to-br from-blue-400 to-blue-600",
+      "bg-gradient-to-br from-purple-400 to-purple-600",
+      "bg-gradient-to-br from-pink-400 to-pink-600",
+      "bg-gradient-to-br from-green-400 to-green-600",
+      "bg-gradient-to-br from-yellow-400 to-yellow-600",
+      "bg-gradient-to-br from-red-400 to-red-600",
+      "bg-gradient-to-br from-indigo-400 to-indigo-600",
+      "bg-gradient-to-br from-teal-400 to-teal-600",
+    ];
+    return colors[id % colors.length];
+  };
+
+  const filteredUsers = users.filter((user) =>
+    user.username.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const filteredChats = chats
+    .filter(
+      (chat) =>
+        chat.user1Id === currentUser?.id || chat.user2Id === currentUser?.id
+    )
+    .filter((chat) => {
+      const otherUser = getOtherUser(chat);
+      return otherUser?.username
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase());
+    });
+
   if (!currentUser) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen bg-gray-50">
-        <div className="w-full max-w-md p-8 bg-white rounded-lg shadow-md">
-          <h1 className="text-2xl font-bold mb-6 text-center">
-            Chat App Login
-          </h1>
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="username"
-                className="block text-sm font-medium text-gray-700 mb-1"
-              >
-                Username
-              </label>
-              <input
-                type="text"
-                id="username"
-                placeholder="Enter your username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full p-3 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-              />
+      <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+        <div className="w-full max-w-md p-8 m-4">
+          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div className="bg-gradient-to-r from-blue-600 to-indigo-600 p-8 text-center">
+              <div className="w-20 h-20 mx-auto mb-4 bg-white rounded-full flex items-center justify-center">
+                <Send className="text-blue-600" size={36} />
+              </div>
+              <h1 className="text-3xl font-bold text-white mb-2">
+                Welcome Back
+              </h1>
+              <p className="text-blue-100">Sign in to continue chatting</p>
             </div>
-            <button
-              onClick={handleLogin}
-              disabled={isLoading || !username.trim()}
-              className={`w-full py-3 px-4 rounded-md text-white font-medium ${
-                isLoading || !username.trim()
-                  ? "bg-blue-400 cursor-not-allowed"
-                  : "bg-blue-600 hover:bg-blue-700"
-              }`}
-            >
-              {isLoading ? "Logging in..." : "Login"}
-            </button>
+            <div className="p-8">
+              <div className="space-y-5">
+                <div>
+                  <label
+                    htmlFor="username"
+                    className="block text-sm font-semibold text-gray-700 mb-2"
+                  >
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    id="username"
+                    placeholder="Enter your username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all outline-none"
+                    onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                  />
+                </div>
+                <button
+                  onClick={handleLogin}
+                  disabled={isLoading || !username.trim()}
+                  className={`w-full py-3 px-4 rounded-xl text-white font-semibold transition-all transform ${
+                    isLoading || !username.trim()
+                      ? "bg-gray-400 cursor-not-allowed"
+                      : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:scale-[1.02] active:scale-[0.98]"
+                  }`}
+                >
+                  {isLoading ? "Signing in..." : "Sign In"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -406,228 +436,373 @@ export default function ChatApp() {
   }
 
   return (
-    <div className="flex h-screen bg-gray-100">
+    <div className="flex h-screen bg-gradient-to-br from-gray-50 to-gray-100">
       {/* Sidebar */}
-      <div className="w-80 border-r bg-white flex flex-col">
-        <div className="p-4 border-b">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-full bg-blue-500 flex items-center justify-center text-white font-bold">
-              {currentUser.username.charAt(0).toUpperCase()}
+      <div className="w-96 bg-white border-r border-gray-200 flex flex-col shadow-xl">
+        {/* User Profile Header */}
+        <div className="p-5 border-b border-gray-200 bg-gradient-to-r from-blue-600 to-indigo-600">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <div
+                className={`w-12 h-12 rounded-full ${getAvatarColor(
+                  currentUser.id
+                )} flex items-center justify-center text-white font-bold text-lg shadow-lg`}
+              >
+                {getInitials(currentUser.username)}
+              </div>
+              <div>
+                <h2 className="font-bold text-white text-lg">
+                  {currentUser.username}
+                </h2>
+                <div className="flex items-center space-x-1">
+                  <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
+                  <p className="text-xs text-blue-100">Active now</p>
+                </div>
+              </div>
             </div>
-            <div>
-              <h2 className="font-bold">{currentUser.username}</h2>
-              <p className="text-xs text-gray-500">Online</p>
-            </div>
+            <button className="p-2 hover:bg-white/20 rounded-lg transition-colors">
+              <MoreVertical className="text-white" size={20} />
+            </button>
+          </div>
+        </div>
+
+        {/* Search Bar */}
+        <div className="p-4 border-b border-gray-200 bg-gray-50">
+          <div className="relative">
+            <Search
+              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"
+              size={18}
+            />
+            <input
+              type="text"
+              placeholder="Search conversations..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all outline-none text-sm"
+            />
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          <div className="p-3">
-            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">
-              Active Users
+          {/* Active Users */}
+          <div className="p-4">
+            <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 px-2">
+              Active Users ({filteredUsers.length})
             </h3>
-            {users.length > 0 ? (
-              users.map((user) => (
-                <div
-                  key={user.id}
-                  className="flex items-center p-2 hover:bg-gray-50 rounded-md cursor-pointer"
-                  onClick={() => handleUserClick(user)}
-                >
-                  <div className="w-8 h-8 rounded-full bg-green-500 flex items-center justify-center text-white text-xs mr-3">
-                    {user.username.charAt(0).toUpperCase()}
+            <div className="space-y-1">
+              {filteredUsers.length > 0 ? (
+                filteredUsers.map((user) => (
+                  <div
+                    key={user.id}
+                    className="flex items-center p-3 hover:bg-gradient-to-r hover:from-blue-50 hover:to-indigo-50 rounded-xl cursor-pointer transition-all group"
+                    onClick={() => handleUserClick(user)}
+                  >
+                    <div className="relative">
+                      <div
+                        className={`w-11 h-11 rounded-full ${getAvatarColor(
+                          user.id
+                        )} flex items-center justify-center text-white font-semibold shadow-md`}
+                      >
+                        {getInitials(user.username)}
+                      </div>
+                      <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white rounded-full"></div>
+                    </div>
+                    <div className="ml-3 flex-1">
+                      <span className="font-medium text-gray-800 group-hover:text-blue-600 transition-colors">
+                        {user.username}
+                      </span>
+                      <p className="text-xs text-gray-500">Click to chat</p>
+                    </div>
                   </div>
-                  <span>{user.username}</span>
-                </div>
-              ))
-            ) : (
-              <p className="text-sm text-gray-500 p-2">
-                No other users available
-              </p>
-            )}
+                ))
+              ) : (
+                <p className="text-sm text-gray-500 p-3 text-center">
+                  No users found
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="p-3 border-t">
-            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">
-              Your Chats
+          {/* Chats List */}
+          <div className="p-4 border-t border-gray-200">
+            <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 px-2">
+              Messages ({filteredChats.length})
             </h3>
-            {chats
-              .filter(
-                (chat) =>
-                  chat.user1Id === currentUser.id ||
-                  chat.user2Id === currentUser.id
-              )
-              .map((chat) => {
+            <div className="space-y-1">
+              {filteredChats.map((chat) => {
                 const otherUser = getOtherUser(chat);
+                const isSelected = selectedChat?.id === chat.id;
                 return (
                   <div
                     key={chat.id}
-                    className={`flex items-center p-2 rounded-md cursor-pointer ${
-                      selectedChat?.id === chat.id
-                        ? "bg-blue-50"
+                    className={`flex items-center p-3 rounded-xl cursor-pointer transition-all ${
+                      isSelected
+                        ? "bg-gradient-to-r from-blue-500 to-indigo-500 shadow-lg"
                         : "hover:bg-gray-50"
                     }`}
                     onClick={() => handleChatClick(chat)}
                   >
-                    <div className="w-8 h-8 rounded-full bg-purple-500 flex items-center justify-center text-white text-xs mr-3">
-                      {otherUser?.username.charAt(0).toUpperCase() || "?"}
+                    <div className="relative">
+                      <div
+                        className={`w-11 h-11 rounded-full ${
+                          isSelected
+                            ? "bg-white/20"
+                            : getAvatarColor(otherUser?.id || 0)
+                        } flex items-center justify-center ${
+                          isSelected ? "text-white" : "text-white"
+                        } font-semibold shadow-md`}
+                      >
+                        {getInitials(otherUser?.username || "?")}
+                      </div>
+                      <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white rounded-full"></div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="truncate font-medium">
-                        {otherUser?.username ||
-                          `User ${
-                            chat.user1Id === currentUser.id
-                              ? chat.user2Id
-                              : chat.user1Id
+                    <div className="ml-3 flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-1">
+                        <p
+                          className={`font-semibold truncate ${
+                            isSelected ? "text-white" : "text-gray-800"
                           }`}
-                      </p>
-                      <p className="text-xs text-gray-500 truncate">
-                        {chat.lastMsg || "No messages yet"}
+                        >
+                          {otherUser?.username || "Unknown User"}
+                        </p>
+                        <CheckCheck
+                          className={`${
+                            isSelected ? "text-white" : "text-blue-600"
+                          }`}
+                          size={14}
+                        />
+                      </div>
+                      <p
+                        className={`text-xs truncate ${
+                          isSelected ? "text-white/90" : "text-gray-500"
+                        }`}
+                      >
+                        {chat.lastMsg}
                       </p>
                     </div>
                   </div>
                 );
               })}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Chat window */}
+      {/* Chat Window */}
       <div className="flex-1 flex flex-col">
-        {/* Header */}
-        <div className="border-b p-4 bg-white flex items-center">
+        {/* Chat Header */}
+        <div className="bg-white border-b border-gray-200 p-4 shadow-sm">
           {selectedChat ? (
-            <>
-              <div className="w-10 h-10 rounded-full bg-purple-600 flex items-center justify-center text-white font-bold mr-3">
-                {getOtherUser(selectedChat)?.username.charAt(0).toUpperCase() ||
-                  "?"}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center">
+                <div className="relative">
+                  <div
+                    className={`w-11 h-11 rounded-full ${getAvatarColor(
+                      getOtherUser(selectedChat)?.id || 0
+                    )} flex items-center justify-center text-white font-semibold shadow-md`}
+                  >
+                    {getInitials(getOtherUser(selectedChat)?.username || "?")}
+                  </div>
+                  <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white rounded-full"></div>
+                </div>
+                <div className="ml-3">
+                  <h2 className="font-bold text-gray-800 text-lg">
+                    {getOtherUser(selectedChat)?.username || "Unknown User"}
+                  </h2>
+                  <p className="text-xs text-green-600 font-medium">
+                    Active now
+                  </p>
+                </div>
               </div>
-              <h2 className="font-semibold text-lg">
-                {getOtherUser(selectedChat)?.username || "Unknown User"}
-              </h2>
-            </>
+              <div className="flex items-center space-x-2">
+                <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                  <Search size={20} className="text-gray-600" />
+                </button>
+                <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                  <MoreVertical size={20} className="text-gray-600" />
+                </button>
+              </div>
+            </div>
           ) : (
-            <h2 className="font-semibold text-lg text-gray-500">
-              Select a chat
+            <h2 className="font-semibold text-lg text-gray-400 text-center">
+              Select a conversation to start messaging
             </h2>
           )}
         </div>
 
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
+        {/* Messages Area */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gradient-to-b from-gray-50 to-white">
           {!selectedChat ? (
-            <p className="text-center text-gray-400 mt-10">
-              Please select a user or chat to start messaging.
-            </p>
+            <div className="flex flex-col items-center justify-center h-full">
+              <div className="w-32 h-32 bg-gradient-to-br from-blue-100 to-indigo-100 rounded-full flex items-center justify-center mb-6">
+                <Send size={48} className="text-blue-600" />
+              </div>
+              <p className="text-xl font-semibold text-gray-700 mb-2">
+                Welcome to Chat
+              </p>
+              <p className="text-gray-500 text-center max-w-md">
+                Select a user or conversation from the sidebar to start
+                messaging
+              </p>
+            </div>
           ) : isLoading ? (
-            <p className="text-center text-gray-400 mt-10">
-              Loading messages...
-            </p>
-          ) : messages.length === 0 ? (
-            <p className="text-center text-gray-400 mt-10">No messages yet.</p>
+            <div className="flex items-center justify-center h-full">
+              <div className="animate-spin rounded-full h-12 w-12 border-4 border-blue-600 border-t-transparent"></div>
+            </div>
           ) : (
-            messages.map((msg) => {
-              const isSentByCurrentUser = msg.senderId === currentUser.id;
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex ${
-                    isSentByCurrentUser ? "justify-end" : "justify-start"
-                  }`}
-                >
+            <>
+              {messages.map((msg, index) => {
+                const isSentByCurrentUser = msg.senderId === currentUser.id;
+                const showAvatar =
+                  index === 0 || messages[index - 1].senderId !== msg.senderId;
+
+                return (
                   <div
-                    className={`max-w-xs p-3 rounded-lg break-words ${
-                      isSentByCurrentUser
-                        ? "bg-blue-600 text-white"
-                        : "bg-white border border-gray-300 text-gray-800"
+                    key={msg.id}
+                    className={`flex items-end space-x-2 ${
+                      isSentByCurrentUser ? "justify-end" : "justify-start"
                     }`}
                   >
-                    {msg.content && <p>{msg.content}</p>}
-                    {msg.image && (
-                      <img
-                        src={msg.image}
-                        alt="sent image"
-                        className="mt-2 max-w-full rounded-md"
-                      />
+                    {!isSentByCurrentUser && (
+                      <div
+                        className={`w-8 h-8 rounded-full ${
+                          showAvatar
+                            ? getAvatarColor(msg.senderId)
+                            : "bg-transparent"
+                        } flex items-center justify-center text-white text-xs font-semibold flex-shrink-0`}
+                      >
+                        {showAvatar && getInitials(msg.sender.username)}
+                      </div>
                     )}
-                    <p className="text-xs text-gray-300 mt-1 text-right">
-                      {msg.createdAt &&
-                      !isNaN(new Date(msg.createdAt).getTime())
-                        ? new Date(msg.createdAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })
-                        : "Sending..."}
-                    </p>
+                    <div
+                      className={`max-w-md px-4 py-2.5 rounded-2xl break-words shadow-sm ${
+                        isSentByCurrentUser
+                          ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-br-sm"
+                          : "bg-white border border-gray-200 text-gray-800 rounded-bl-sm"
+                      }`}
+                    >
+                      {msg.content && (
+                        <p className="leading-relaxed">{msg.content}</p>
+                      )}
+                      {msg.image && (
+                        <img
+                          src={msg.image}
+                          alt="sent image"
+                          className="mt-2 max-w-full rounded-lg"
+                        />
+                      )}
+                      <div
+                        className={`flex items-center justify-end mt-1 space-x-1 ${
+                          isSentByCurrentUser
+                            ? "text-white/80"
+                            : "text-gray-400"
+                        }`}
+                      >
+                        <p className="text-xs">
+                          {msg.createdAt &&
+                          !isNaN(new Date(msg.createdAt).getTime())
+                            ? new Date(msg.createdAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "Sending..."}
+                        </p>
+                        {isSentByCurrentUser && <CheckCheck size={14} />}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+              <div ref={messagesEndRef} />
+            </>
           )}
-          <div ref={messagesEndRef} />
         </div>
 
-        {/* Message input */}
-        {selectedChat && (
-          <div className="p-4 bg-white border-t flex items-center space-x-3">
-            <input
-              type="text"
-              placeholder="Type your message..."
-              value={newMessage}
-              onChange={(e) => setNewMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleSendMessage();
-                }
-              }}
-              className="flex-1 p-3 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <label
-              htmlFor="image-upload"
-              className="cursor-pointer p-2 rounded-md hover:bg-gray-200"
-              title="Attach image"
-            >
-              <ImageIcon size={24} />
-              <input
-                type="file"
-                id="image-upload"
-                accept="image/*"
-                onChange={handleImageChange}
-                className="hidden"
+        {/* Image Preview */}
+        {imagePreview && (
+          <div className="px-6 py-3 bg-gradient-to-r from-blue-50 to-indigo-50 border-t border-gray-200">
+            <div className="flex items-center space-x-3 bg-white p-3 rounded-xl shadow-sm">
+              <img
+                src={imagePreview}
+                alt="preview"
+                className="h-16 w-16 object-cover rounded-lg border-2 border-gray-200"
               />
-            </label>
-            <button
-              onClick={handleSendMessage}
-              disabled={isLoading || (newMessage.trim() === "" && !imageFile)}
-              className={`p-3 rounded-md text-white ${
-                isLoading || (newMessage.trim() === "" && !imageFile)
-                  ? "bg-blue-400 cursor-not-allowed"
-                  : "bg-blue-600 hover:bg-blue-700"
-              }`}
-              title="Send message"
-            >
-              <Send size={20} />
-            </button>
+              <div className="flex-1">
+                <p className="text-sm font-medium text-gray-700">
+                  Image ready to send
+                </p>
+                <p className="text-xs text-gray-500">{imageFile?.name}</p>
+              </div>
+              <button
+                onClick={() => {
+                  setImageFile(null);
+                  setImagePreview(null);
+                }}
+                className="p-2 hover:bg-red-50 rounded-lg transition-colors group"
+              >
+                <X
+                  size={18}
+                  className="text-red-600 group-hover:text-red-700"
+                />
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Image preview */}
-        {imagePreview && (
-          <div className="p-4 bg-gray-100 border-t flex items-center space-x-3">
-            <img
-              src={imagePreview}
-              alt="preview"
-              className="max-h-32 rounded-md border"
-            />
-            <button
-              onClick={() => {
-                setImageFile(null);
-                setImagePreview(null);
-              }}
-              className="text-red-600 font-bold px-3 py-1 rounded hover:bg-red-100"
-            >
-              Remove
-            </button>
+        {/* Message Input */}
+        {selectedChat && (
+          <div className="p-4 bg-white border-t border-gray-200">
+            <div className="flex items-end space-x-3">
+              <div className="flex space-x-2">
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-3 hover:bg-gray-100 rounded-xl transition-colors group"
+                  title="Attach image"
+                >
+                  <Paperclip
+                    size={20}
+                    className="text-gray-600 group-hover:text-blue-600 transition-colors"
+                  />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageChange}
+                  className="hidden"
+                />
+              </div>
+
+              <div className="flex-1 relative">
+                <textarea
+                  placeholder="Type your message..."
+                  value={newMessage}
+                  onChange={(e) => setNewMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendMessage();
+                    }
+                  }}
+                  rows={1}
+                  className="w-full px-4 py-3 pr-12 border-2 border-gray-200 rounded-2xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all outline-none resize-none"
+                  style={{ minHeight: "48px", maxHeight: "120px" }}
+                />
+              </div>
+
+              <button
+                onClick={handleSendMessage}
+                disabled={isLoading || (newMessage.trim() === "" && !imageFile)}
+                className={`p-3 rounded-xl text-white transition-all transform ${
+                  isLoading || (newMessage.trim() === "" && !imageFile)
+                    ? "bg-gray-300 cursor-not-allowed"
+                    : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:scale-105 active:scale-95 shadow-lg"
+                }`}
+                title="Send message"
+              >
+                <Send size={20} />
+              </button>
+            </div>
           </div>
         )}
       </div>
